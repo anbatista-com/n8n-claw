@@ -1326,3 +1326,172 @@ GRANT USAGE ON SCHEMA public TO anon, service_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON SEQUENCE public.template_credentials_id_seq TO anon, authenticated, service_role;
+
+
+-- =============================================================================
+-- Multi-Tenant / Multi-Agent Architecture
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- tenants
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tenants (
+    id          SERIAL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    slug        TEXT NOT NULL UNIQUE,
+    settings    JSONB DEFAULT '{}',
+    active      BOOLEAN DEFAULT true,
+    created_at  TIMESTAMPTZ DEFAULT now()
+);
+
+GRANT ALL ON TABLE    public.tenants TO anon, authenticated, service_role;
+GRANT ALL ON SEQUENCE public.tenants_id_seq TO anon, authenticated, service_role;
+
+-- -----------------------------------------------------------------------------
+-- agent_definitions  (replaces global soul + agents tables)
+-- tenant_id + slug must be unique; user_id NULL = tenant-level (shared)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.agent_definitions (
+    id          SERIAL PRIMARY KEY,
+    tenant_id   INTEGER REFERENCES public.tenants(id) ON DELETE CASCADE,
+    user_id     TEXT,
+    name        TEXT NOT NULL,
+    slug        TEXT NOT NULL,
+    soul        TEXT NOT NULL DEFAULT '',
+    config      JSONB DEFAULT '{}',
+    is_default  BOOLEAN DEFAULT false,
+    created_at  TIMESTAMPTZ DEFAULT now(),
+    updated_at  TIMESTAMPTZ DEFAULT now(),
+    UNIQUE (tenant_id, slug)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_definitions_tenant
+    ON public.agent_definitions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_agent_definitions_default
+    ON public.agent_definitions (tenant_id, is_default) WHERE is_default = true;
+
+GRANT ALL ON TABLE    public.agent_definitions TO anon, authenticated, service_role;
+GRANT ALL ON SEQUENCE public.agent_definitions_id_seq TO anon, authenticated, service_role;
+
+-- -----------------------------------------------------------------------------
+-- agent_instances  (user ↔ agent_definition binding + per-instance overrides)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.agent_instances (
+    id                  SERIAL PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    tenant_id           INTEGER REFERENCES public.tenants(id) ON DELETE CASCADE,
+    agent_definition_id INTEGER REFERENCES public.agent_definitions(id),
+    overrides           JSONB DEFAULT '{}',
+    active              BOOLEAN DEFAULT true,
+    created_at          TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_instances_user
+    ON public.agent_instances (user_id, active);
+CREATE INDEX IF NOT EXISTS idx_agent_instances_tenant
+    ON public.agent_instances (tenant_id);
+
+GRANT ALL ON TABLE    public.agent_instances TO anon, authenticated, service_role;
+GRANT ALL ON SEQUENCE public.agent_instances_id_seq TO anon, authenticated, service_role;
+
+-- -----------------------------------------------------------------------------
+-- Extend existing tables
+-- -----------------------------------------------------------------------------
+
+-- user_profiles: link to tenant
+ALTER TABLE public.user_profiles
+    ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES public.tenants(id);
+
+-- memory_long: was missing user_id — memories were shared across all users
+ALTER TABLE public.memory_long
+    ADD COLUMN IF NOT EXISTS user_id TEXT,
+    ADD COLUMN IF NOT EXISTS agent_instance_id INTEGER REFERENCES public.agent_instances(id);
+
+CREATE INDEX IF NOT EXISTS idx_memory_long_user
+    ON public.memory_long (user_id);
+
+-- conversations: link to agent_instance
+ALTER TABLE public.conversations
+    ADD COLUMN IF NOT EXISTS agent_instance_id INTEGER REFERENCES public.agent_instances(id);
+
+-- mcp_registry: skills scoped per tenant (NULL = globally available)
+ALTER TABLE public.mcp_registry
+    ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES public.tenants(id);
+
+-- tools_config: three-level resolution (global → tenant → instance)
+-- tenant/instance opt-in via enabled flag; config is deep-merged across levels
+ALTER TABLE public.tools_config
+    ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES public.tenants(id),
+    ADD COLUMN IF NOT EXISTS agent_instance_id INTEGER REFERENCES public.agent_instances(id);
+
+CREATE INDEX IF NOT EXISTS idx_tools_config_tenant
+    ON public.tools_config (tenant_id) WHERE tenant_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tools_config_instance
+    ON public.tools_config (agent_instance_id) WHERE agent_instance_id IS NOT NULL;
+
+-- projects: was missing user_id and tenant scope
+ALTER TABLE public.projects
+    ADD COLUMN IF NOT EXISTS user_id TEXT,
+    ADD COLUMN IF NOT EXISTS tenant_id INTEGER REFERENCES public.tenants(id);
+
+-- -----------------------------------------------------------------------------
+-- Migration: backfill existing data into default tenant
+-- Safe to run multiple times (idempotent via WHERE conditions)
+-- -----------------------------------------------------------------------------
+DO $$
+DECLARE
+    v_tenant_id  INTEGER;
+    v_def_id     INTEGER;
+    v_soul       TEXT;
+    v_config     JSONB;
+    v_first_user TEXT;
+BEGIN
+    -- 1. Create default tenant if none exists
+    IF NOT EXISTS (SELECT 1 FROM public.tenants LIMIT 1) THEN
+        INSERT INTO public.tenants (name, slug)
+        VALUES ('Default', 'default')
+        RETURNING id INTO v_tenant_id;
+    ELSE
+        SELECT id INTO v_tenant_id FROM public.tenants ORDER BY id ASC LIMIT 1;
+    END IF;
+
+    -- 2. Assign all unscoped users to the default tenant
+    UPDATE public.user_profiles
+    SET tenant_id = v_tenant_id
+    WHERE tenant_id IS NULL;
+
+    -- 3. Build default agent_definition from existing soul + agents rows
+    IF NOT EXISTS (
+        SELECT 1 FROM public.agent_definitions WHERE tenant_id = v_tenant_id AND is_default = true
+    ) THEN
+        SELECT content INTO v_soul FROM public.soul WHERE key = 'personality' LIMIT 1;
+        SELECT jsonb_object_agg(key, content) INTO v_config FROM public.agents;
+
+        INSERT INTO public.agent_definitions (tenant_id, name, slug, soul, config, is_default)
+        VALUES (
+            v_tenant_id,
+            'Default Agent',
+            'default',
+            COALESCE(v_soul, ''),
+            COALESCE(v_config, '{}'),
+            true
+        )
+        RETURNING id INTO v_def_id;
+
+        -- 4. Create an agent_instance for every existing user
+        INSERT INTO public.agent_instances (user_id, tenant_id, agent_definition_id, active)
+        SELECT up.user_id, v_tenant_id, v_def_id, true
+        FROM public.user_profiles up
+        WHERE NOT EXISTS (
+            SELECT 1 FROM public.agent_instances ai WHERE ai.user_id = up.user_id
+        );
+    END IF;
+
+    -- 5. Backfill memory_long: assign orphan rows to the first user
+    SELECT user_id INTO v_first_user FROM public.user_profiles ORDER BY id ASC LIMIT 1;
+    IF v_first_user IS NOT NULL THEN
+        UPDATE public.memory_long
+        SET user_id = v_first_user
+        WHERE user_id IS NULL;
+    END IF;
+END $$;
