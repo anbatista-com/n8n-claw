@@ -2247,6 +2247,73 @@ else
   echo -e "  ${RED}❌ Soul table empty — DB write failed. Check postgres connection.${NC}"
 fi
 
+# ── Seed default tenant + agent_definition (multi-tenant foundation) ──
+echo -e "${CYAN}Seeding default tenant and agent definition...${NC}"
+python3 - <<PYEOF_TENANT
+import subprocess, os, json
+pw = os.environ.get('POSTGRES_PASSWORD', '')
+chat_id = os.environ.get('TELEGRAM_CHAT_ID', '')
+env = {**os.environ, 'PGPASSWORD': pw, 'LANG': 'C', 'LC_ALL': 'C'}
+
+sql = """
+DO \$\$
+DECLARE
+    v_tenant_id  INTEGER;
+    v_def_id     INTEGER;
+    v_soul       TEXT;
+    v_config     JSONB;
+BEGIN
+    -- Create default tenant if none exists
+    INSERT INTO public.tenants (name, slug)
+    VALUES ('Default', 'default')
+    ON CONFLICT (slug) DO NOTHING;
+
+    SELECT id INTO v_tenant_id FROM public.tenants WHERE slug = 'default';
+
+    -- Build soul string from all soul rows
+    SELECT string_agg(key || ': ' || content, E'\\n' ORDER BY key)
+    INTO v_soul FROM public.soul;
+
+    -- Build config JSON from all agents rows
+    SELECT jsonb_object_agg(key, content)
+    INTO v_config FROM public.agents;
+
+    -- Upsert default agent_definition
+    INSERT INTO public.agent_definitions (tenant_id, name, slug, soul, config, is_default)
+    VALUES (v_tenant_id, 'Default Agent', 'default',
+            COALESCE(v_soul, ''), COALESCE(v_config, '{}'), true)
+    ON CONFLICT (tenant_id, slug) DO UPDATE SET
+        soul       = EXCLUDED.soul,
+        config     = EXCLUDED.config,
+        updated_at = now();
+
+    SELECT id INTO v_def_id
+    FROM public.agent_definitions
+    WHERE tenant_id = v_tenant_id AND slug = 'default';
+
+    -- Link all users to the default tenant
+    UPDATE public.user_profiles SET tenant_id = v_tenant_id WHERE tenant_id IS NULL;
+
+    -- Create agent_instance for each user that doesn't have one
+    INSERT INTO public.agent_instances (user_id, tenant_id, agent_definition_id, active)
+    SELECT up.user_id, v_tenant_id, v_def_id, true
+    FROM public.user_profiles up
+    WHERE NOT EXISTS (
+        SELECT 1 FROM public.agent_instances ai WHERE ai.user_id = up.user_id
+    );
+END \$\$;
+"""
+
+result = subprocess.run(
+    ['psql', '-h', 'localhost', '-U', 'postgres', '-d', 'postgres'],
+    input=sql, capture_output=True, text=True, env=env
+)
+if result.returncode != 0:
+    print('Tenant seed error:', result.stderr[:300])
+    exit(1)
+PYEOF_TENANT
+echo -e "  ${GREEN}✅ Default tenant and agent definition seeded${NC}"
+
 # ── Seed heartbeat_config ──────────────────────────────────────
 echo -e "${CYAN}Seeding heartbeat configuration...${NC}"
 PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "

@@ -65,21 +65,42 @@ The agent reads configuration from PostgreSQL at runtime via PostgREST (`http://
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `soul` | Agent personality | `key`, `content` — loaded into system prompt |
-| `agents` | Tool instructions & config | `key`, `content` — loaded into system prompt |
-| `user_profiles` | Per-user data | `user_id`, `display_name`, `context`, `setup_done` |
-| `conversations` | Chat history | `session_id`, `role`, `content`, `created_at` |
-| `memory_long` | Long-term memory | `content`, `category`, `importance`, `embedding` |
-| `memory_daily` | Daily interaction log | `date`, `content`, `role` |
-| `mcp_registry` | Available MCP servers | `server_name`, `path`, `mcp_url`, `tools[]`, `active` |
+| `tenants` | Organization / workspace | `id`, `slug`, `name`, `settings` |
+| `agent_definitions` | Agent templates (soul + config per tenant) | `tenant_id`, `slug`, `soul`, `config`, `is_default` |
+| `agent_instances` | User ↔ agent binding + per-instance overrides | `user_id`, `tenant_id`, `agent_definition_id`, `overrides` |
+| `soul` | *(deprecated)* Agent personality — migrated to `agent_definitions.soul` | `key`, `content` |
+| `agents` | *(deprecated)* Tool instructions — migrated to `agent_definitions.config` | `key`, `content` |
+| `user_profiles` | Per-user data | `user_id`, `tenant_id`, `display_name`, `context`, `setup_done` |
+| `conversations` | Chat history | `session_id`, `role`, `content`, `agent_instance_id`, `created_at` |
+| `memory_long` | Long-term memory | `content`, `user_id`, `agent_instance_id`, `category`, `importance`, `embedding` |
+| `memory_daily` | Daily interaction log | `date`, `content`, `role`, `user_id` |
+| `mcp_registry` | Available MCP servers | `server_name`, `path`, `mcp_url`, `tenant_id`, `tools[]`, `active` |
 | `reminders` | Scheduled reminders & actions | `message`, `fire_at`, `status`, `chat_id` |
 | `credential_tokens` | One-time tokens for credential form | `token`, `template_id`, `cred_key`, `expires_at` |
 | `template_credentials` | API keys for installed skills | `template_id`, `cred_key`, `cred_value` |
 | `project_memory` | Persistent project context | `key`, `content`, `updated_at` |
+| `tools_config` | Tool configuration | `tool_name`, `tenant_id`, `agent_instance_id`, `config`, `enabled` |
 
-### Important: soul + agents are the system prompt
+### Multi-tenant model
 
-Every time the agent receives a message, it queries `soul` and `agents` and builds the system prompt from those rows. To change agent behavior, edit these tables — not the workflow code.
+```
+tenant → user → agent_instance → agent_definition (soul + config)
+```
+
+- Each n8n-claw instance has one default tenant (created by `setup.sh`)
+- Each user gets an `agent_instance` auto-provisioned on first message
+- The instance points to the tenant's default `agent_definition` and can carry per-instance `overrides`
+- `overrides.config` is deep-merged with `agent_definition.config`; `overrides.soul` fully replaces
+
+### How the system prompt is built (new)
+
+On every message the workflow now:
+1. Loads the user's `agent_instance` (resolved from `qualifiedUserId`)
+2. Loads the linked `agent_definition` (soul + config)
+3. Merges instance `overrides` in a Code node
+4. Passes the merged result to Build System Prompt
+
+The `soul` and `agents` tables are kept as data sources during migration but are no longer read by the workflow after Phase 3 is complete.
 
 ---
 
@@ -95,9 +116,10 @@ Webhook Trigger ───→ Format Webhook Input ──────────
 Scheduled Task Trigger ──→ Format Task Input ─────────────────┤
                                                               ▼
                                                          Merge Input
-  → Load Soul (postgres)
-  → Load Agents Config (postgres)
-  → Load User Profile (postgres, uses qualifiedUserId)
+  → Load User Profile + Agent Instance (postgres, uses qualifiedUserId)
+      └── Auto-provision if new user: INSERT user_profiles + agent_instances
+  → Load Agent Definition (postgres, uses agent_instance.agent_definition_id)
+  → Merge Overrides (code node — deep-merge instance.overrides into definition)
   → Load Conversation History (postgres, uses sessionId)
   → Build System Prompt (code node)
   → AI Agent (LLM — auto-configured per provider)
