@@ -175,17 +175,17 @@ if [ -z "$N8N_API_KEY" ] || [[ "$N8N_API_KEY" == your_* ]]; then
     docker compose up -d db 2>&1 | tail -3 || true
   echo "  Waiting for database..."
   for i in {1..30}; do
-    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -p 5432 -U postgres -d postgres \
+    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB \
       -c "SELECT 1" > /dev/null 2>&1 && break
     sleep 2; echo -n "."
   done
   echo ""
-  if ! LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -p 5432 -U postgres -d postgres -c "SELECT 1" > /dev/null 2>&1; then
+  if ! LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "SELECT 1" > /dev/null 2>&1; then
     echo -e "${RED}❌ Database failed to start. Check: docker logs n8n-claw-db${NC}"
     exit 1
   fi
   # Supabase postgres image needs supabase_admin role for extension ownership
-  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -p 5432 -U postgres -d postgres \
+  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB \
     -c "DO \$\$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='supabase_admin') THEN CREATE ROLE supabase_admin LOGIN SUPERUSER; END IF; END\$\$;" \
     -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";' > /dev/null 2>&1
 
@@ -431,11 +431,11 @@ TIMEZONE=${TIMEZONE:-UTC} \
 
 echo "  Waiting for database (up to 60s on first start)..."
 for i in {1..60}; do
-  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -p 5432 -U postgres -d postgres -c "SELECT 1" > /dev/null 2>&1 && break
+  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "SELECT 1" > /dev/null 2>&1 && break
   sleep 2; echo -n "."
 done
 echo ""
-if ! LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -p 5432 -U postgres -d postgres -c "SELECT 1" > /dev/null 2>&1; then
+if ! LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "SELECT 1" > /dev/null 2>&1; then
   echo -e "${RED}❌ Database failed to start. Check: docker logs n8n-claw-db${NC}"
   exit 1
 fi
@@ -527,7 +527,7 @@ fi
 
 # ── 9. Apply DB schema ───────────────────────────────────────
 echo -e "\n${GREEN}🗄️  Applying database schema...${NC}"
-SCHEMA_OUTPUT=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres \
+SCHEMA_OUTPUT=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB \
   -f supabase/migrations/001_schema.sql 2>&1)
 SCHEMA_ERRORS=$(echo "$SCHEMA_OUTPUT" | grep -i "error" | head -5)
 if [ -n "$SCHEMA_ERRORS" ]; then
@@ -538,7 +538,7 @@ echo "  ✅ Schema applied"
 
 # Apply OAuth support migration
 echo "  Applying OAuth migration..."
-OAUTH_OUTPUT=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres \
+OAUTH_OUTPUT=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB \
   -f supabase/migrations/003_oauth_support.sql 2>&1)
 OAUTH_ERRORS=$(echo "$OAUTH_OUTPUT" | grep -i "error" | head -5)
 if [ -n "$OAUTH_ERRORS" ]; then
@@ -1640,8 +1640,8 @@ if [ "$INSTALL_MODE" = "update" ] && [ "$FORCE_FLAG" != "--force" ] && [ -z "${E
     set_env EMBEDDING_PROVIDER "$EMBEDDING_PROVIDER"
     set_env EMBEDDING_MODEL "$EMBEDDING_MODEL"
     # Write embedding config to DB (tools_config table)
-    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-      INSERT INTO tools_config (tool_name, config, enabled)
+    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+      INSERT INTO claw_tools_config (tool_name, config, enabled)
       VALUES ('embedding', jsonb_build_object('provider','${EMBEDDING_PROVIDER:-openai}','api_key','${EMBEDDING_API_KEY}','model','${EMBEDDING_MODEL:-text-embedding-3-small}'), true)
       ON CONFLICT (tool_name) DO UPDATE SET config = EXCLUDED.config, enabled = true, updated_at = now();
     " > /dev/null 2>&1
@@ -1671,8 +1671,8 @@ if [ "$INSTALL_MODE" = "update" ] && [ "$FORCE_FLAG" != "--force" ] && [ -z "${E
   fi
   # Write anthropic key to DB in update mode too (legacy compat)
   if [ -n "$ANTHROPIC_API_KEY" ] && [[ "$ANTHROPIC_API_KEY" != "your_"* ]]; then
-    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-      INSERT INTO tools_config (tool_name, config, enabled)
+    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+      INSERT INTO claw_tools_config (tool_name, config, enabled)
       VALUES ('anthropic', jsonb_build_object('api_key','${ANTHROPIC_API_KEY}'), true)
       ON CONFLICT (tool_name) DO UPDATE SET config = EXCLUDED.config, enabled = true, updated_at = now();
     " > /dev/null 2>&1
@@ -1691,8 +1691,8 @@ if [ "$INSTALL_MODE" = "update" ] && [ "$FORCE_FLAG" != "--force" ] && [ -z "${E
     openai_compatible) LLM_ENDPOINT="${LLM_BASE_URL}/chat/completions"; LLM_PROVIDER_FAMILY="openai_compatible"; LLM_DB_KEY="${LLM_API_KEY:-not-needed}"; LLM_DB_MODEL="${LLM_MODEL}" ;;
   esac
   if [ -n "$LLM_DB_KEY" ]; then
-    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-      INSERT INTO tools_config (tool_name, config, enabled)
+    LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+      INSERT INTO claw_tools_config (tool_name, config, enabled)
       VALUES ('llm_provider', jsonb_build_object('provider','${LLM_PROVIDER_FAMILY}','endpoint','${LLM_ENDPOINT}','model','${LLM_DB_MODEL}','api_key','${LLM_DB_KEY}'), true)
       ON CONFLICT (tool_name) DO UPDATE SET config = EXCLUDED.config, enabled = true, updated_at = now();
     " > /dev/null 2>&1
@@ -1702,18 +1702,18 @@ fi
 # ── 12. Setup Wizard via CLI (no n8n workflow needed) ────────
 
 # Load existing personalization from DB (needed for skip-question and defaults)
-EXISTING_BOT_NAME=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c \
-  "SELECT content FROM soul WHERE key='name' LIMIT 1" 2>/dev/null | xargs)
-EXISTING_USER=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c \
-  "SELECT display_name FROM user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
-EXISTING_TZ=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c \
-  "SELECT timezone FROM user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
-EXISTING_CTX=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c \
-  "SELECT context FROM user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
-EXISTING_LANG=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c \
-  "SELECT preferences->>'language' FROM user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
-EXISTING_PERSONA=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c \
-  "SELECT content FROM soul WHERE key='persona' LIMIT 1" 2>/dev/null | sed 's/^ *//;s/ *$//')
+EXISTING_BOT_NAME=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c \
+  "SELECT content FROM claw_soul WHERE key='name' LIMIT 1" 2>/dev/null | xargs)
+EXISTING_USER=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c \
+  "SELECT display_name FROM claw_user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
+EXISTING_TZ=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c \
+  "SELECT timezone FROM claw_user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
+EXISTING_CTX=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c \
+  "SELECT context FROM claw_user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
+EXISTING_LANG=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c \
+  "SELECT preferences->>'language' FROM claw_user_profiles WHERE user_id = 'telegram:${TELEGRAM_CHAT_ID}' LIMIT 1" 2>/dev/null | xargs)
+EXISTING_PERSONA=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c \
+  "SELECT content FROM claw_soul WHERE key='persona' LIMIT 1" 2>/dev/null | sed 's/^ *//;s/ *$//')
 
 SKIP_PERSONALITY=false
 SKIP_EMBEDDING=false
@@ -1880,16 +1880,16 @@ fi # end SKIP_EMBEDDING
 # Write embedding + anthropic config to DB (tools_config table)
 # Workflows read config from DB at runtime, not from env vars
 if [ -n "$EMBEDDING_API_KEY" ]; then
-  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-    INSERT INTO tools_config (tool_name, config, enabled)
+  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+    INSERT INTO claw_tools_config (tool_name, config, enabled)
     VALUES ('embedding', jsonb_build_object('provider','${EMBEDDING_PROVIDER:-openai}','api_key','${EMBEDDING_API_KEY}','model','${EMBEDDING_MODEL:-text-embedding-3-small}'), true)
     ON CONFLICT (tool_name) DO UPDATE SET config = EXCLUDED.config, enabled = true, updated_at = now();
   " > /dev/null 2>&1
 fi
 # Write legacy anthropic config (backwards compat)
 if [ -n "$ANTHROPIC_API_KEY" ] && [[ "$ANTHROPIC_API_KEY" != "your_"* ]]; then
-  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-    INSERT INTO tools_config (tool_name, config, enabled)
+  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+    INSERT INTO claw_tools_config (tool_name, config, enabled)
     VALUES ('anthropic', jsonb_build_object('api_key','${ANTHROPIC_API_KEY}'), true)
     ON CONFLICT (tool_name) DO UPDATE SET config = EXCLUDED.config, enabled = true, updated_at = now();
   " > /dev/null 2>&1
@@ -1949,8 +1949,8 @@ case "$LLM_PROVIDER_DB" in
 esac
 
 if [ -n "$LLM_DB_KEY" ]; then
-  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-    INSERT INTO tools_config (tool_name, config, enabled)
+  LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+    INSERT INTO claw_tools_config (tool_name, config, enabled)
     VALUES ('llm_provider', jsonb_build_object(
       'provider','${LLM_PROVIDER_FAMILY}',
       'endpoint','${LLM_ENDPOINT}',
@@ -2000,7 +2000,7 @@ sql = ""
 # Only write soul table if personality was changed
 if not skip_persona:
     sql += f"""
-INSERT INTO public.soul (key, content) VALUES
+INSERT INTO public.claw_soul (key, content) VALUES
   ('name', '{bot}'),
   ('persona', '{persona_value}'),
   ('vibe', '{vibe_value}'),
@@ -2012,13 +2012,13 @@ ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content;
 
 # Always update user_profiles and mcp_registry (uses existing values when personality was skipped)
 sql += f"""
-INSERT INTO public.user_profiles (user_id, name, display_name, timezone, context, preferences, setup_done, setup_step)
+INSERT INTO public.claw_user_profiles (user_id, name, display_name, timezone, context, preferences, setup_done, setup_step)
 VALUES ('telegram:{chat_id}', '{uname}', '{user}', '{tz}', '{ctx}', '{{"language": "{lang}"}}'::jsonb, false, 0)
 ON CONFLICT (user_id) DO UPDATE SET
   display_name = EXCLUDED.display_name, context = EXCLUDED.context, timezone = EXCLUDED.timezone,
-  preferences = COALESCE(user_profiles.preferences, '{{}}'::jsonb) || '{{"language": "{lang}"}}'::jsonb;
+  preferences = COALESCE(claw_user_profiles.preferences, '{{}}'::jsonb) || '{{"language": "{lang}"}}'::jsonb;
 
-INSERT INTO public.mcp_registry (server_name, path, mcp_url, description, tools, active)
+INSERT INTO public.claw_mcp_registry (server_name, path, mcp_url, description, tools, active)
 VALUES ('Wetter', 'wetter', '{mcp_url}/mcp/wetter', 'Weather via Open-Meteo', ARRAY['get_weather'], true)
 ON CONFLICT (path) DO UPDATE SET active = true;
 """
@@ -2042,7 +2042,7 @@ user = '${USER_DISPLAY}'.replace("'", "''")
 ctx = '${CTX}'.replace("'", "''")
 
 sql = f"""
-INSERT INTO public.agents (key, content) VALUES
+INSERT INTO public.claw_agents (key, content) VALUES
   ('mcp_instructions', 'You have MCP Skills — installable capabilities powered by the Model Context Protocol (MCP):
 
 ## MCP Client (mcp_client tool)
@@ -2065,7 +2065,7 @@ Loaded dynamically from the mcp_registry table at runtime.
 ALWAYS prefer installed MCP skills over generic HTTP/Web Search when a matching skill exists.
 
 ## Registry
-Query all active skills: SELECT * FROM mcp_registry WHERE active = true;'),
+Query all active skills: SELECT * FROM claw_mcp_registry WHERE active = true;'),
 
   ('tools', 'Available tools and when to use them:
 
@@ -2229,8 +2229,8 @@ if result.returncode != 0:
 PYEOF2
 
 # Write user profile to DB (so --force picks up existing values next time)
-LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-INSERT INTO public.user_profiles (user_id, display_name, timezone, context)
+LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+INSERT INTO public.claw_user_profiles (user_id, display_name, timezone, context)
 VALUES ('telegram:${TELEGRAM_CHAT_ID}', '$(echo "$USER_DISPLAY" | sed "s/'/''/g")', '${TIMEZONE:-UTC}', '$(echo "$CTX" | sed "s/'/''/g")')
 ON CONFLICT (user_id) DO UPDATE SET
   display_name = EXCLUDED.display_name,
@@ -2240,84 +2240,17 @@ ON CONFLICT (user_id) DO UPDATE SET
 " > /dev/null 2>&1
 
 # Verify soul was written
-SOUL_COUNT=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -t -c "SELECT COUNT(*) FROM soul" 2>/dev/null | tr -d ' ')
+SOUL_COUNT=$(LANG=C LC_ALL=C PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -t -c "SELECT COUNT(*) FROM claw_soul" 2>/dev/null | tr -d ' ')
 if [ "${SOUL_COUNT:-0}" -gt 0 ]; then
   echo -e "  ${GREEN}✅ Agent configured as '${BOT_NAME}', user '${USER_DISPLAY}' (${SOUL_COUNT} soul rows)${NC}"
 else
   echo -e "  ${RED}❌ Soul table empty — DB write failed. Check postgres connection.${NC}"
 fi
 
-# ── Seed default tenant + agent_definition (multi-tenant foundation) ──
-echo -e "${CYAN}Seeding default tenant and agent definition...${NC}"
-python3 - <<PYEOF_TENANT
-import subprocess, os, json
-pw = os.environ.get('POSTGRES_PASSWORD', '')
-chat_id = os.environ.get('TELEGRAM_CHAT_ID', '')
-env = {**os.environ, 'PGPASSWORD': pw, 'LANG': 'C', 'LC_ALL': 'C'}
-
-sql = """
-DO \$\$
-DECLARE
-    v_tenant_id  INTEGER;
-    v_def_id     INTEGER;
-    v_soul       TEXT;
-    v_config     JSONB;
-BEGIN
-    -- Create default tenant if none exists
-    INSERT INTO public.tenants (name, slug)
-    VALUES ('Default', 'default')
-    ON CONFLICT (slug) DO NOTHING;
-
-    SELECT id INTO v_tenant_id FROM public.tenants WHERE slug = 'default';
-
-    -- Build soul string from all soul rows
-    SELECT string_agg(key || ': ' || content, E'\\n' ORDER BY key)
-    INTO v_soul FROM public.soul;
-
-    -- Build config JSON from all agents rows
-    SELECT jsonb_object_agg(key, content)
-    INTO v_config FROM public.agents;
-
-    -- Upsert default agent_definition
-    INSERT INTO public.agent_definitions (tenant_id, name, slug, soul, config, is_default)
-    VALUES (v_tenant_id, 'Default Agent', 'default',
-            COALESCE(v_soul, ''), COALESCE(v_config, '{}'), true)
-    ON CONFLICT (tenant_id, slug) DO UPDATE SET
-        soul       = EXCLUDED.soul,
-        config     = EXCLUDED.config,
-        updated_at = now();
-
-    SELECT id INTO v_def_id
-    FROM public.agent_definitions
-    WHERE tenant_id = v_tenant_id AND slug = 'default';
-
-    -- Link all users to the default tenant
-    UPDATE public.user_profiles SET tenant_id = v_tenant_id WHERE tenant_id IS NULL;
-
-    -- Create agent_instance for each user that doesn't have one
-    INSERT INTO public.agent_instances (user_id, tenant_id, agent_definition_id, active)
-    SELECT up.user_id, v_tenant_id, v_def_id, true
-    FROM public.user_profiles up
-    WHERE NOT EXISTS (
-        SELECT 1 FROM public.agent_instances ai WHERE ai.user_id = up.user_id
-    );
-END \$\$;
-"""
-
-result = subprocess.run(
-    ['psql', '-h', 'localhost', '-U', 'postgres', '-d', 'postgres'],
-    input=sql, capture_output=True, text=True, env=env
-)
-if result.returncode != 0:
-    print('Tenant seed error:', result.stderr[:300])
-    exit(1)
-PYEOF_TENANT
-echo -e "  ${GREEN}✅ Default tenant and agent definition seeded${NC}"
-
 # ── Seed heartbeat_config ──────────────────────────────────────
 echo -e "${CYAN}Seeding heartbeat configuration...${NC}"
-PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-INSERT INTO public.heartbeat_config (check_name, config, interval_minutes, enabled)
+PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+INSERT INTO public.claw_heartbeat_config (check_name, config, interval_minutes, enabled)
 VALUES
   ('heartbeat', '{\"min_interval_hours\": 2}', 15, false),
   ('morning_briefing', '{}', 1440, false)
@@ -2327,13 +2260,13 @@ ON CONFLICT (check_name) DO NOTHING;
 # Enable heartbeat if user chose proactive behavior (only when personalization ran)
 if [ -n "$PROACTIVE_CHOICE" ]; then
   if [ "$PROACTIVE_CHOICE" = "1" ]; then
-    PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-    UPDATE public.heartbeat_config SET enabled = true WHERE check_name = 'heartbeat';
+    PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+    UPDATE public.claw_heartbeat_config SET enabled = true WHERE check_name = 'heartbeat';
     " 2>/dev/null
     echo -e "  ${GREEN}✅ Heartbeat config seeded (proactive — heartbeat enabled)${NC}"
   else
-    PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-    UPDATE public.heartbeat_config SET enabled = false WHERE check_name = 'heartbeat';
+    PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+    UPDATE public.claw_heartbeat_config SET enabled = false WHERE check_name = 'heartbeat';
     " 2>/dev/null
     echo -e "  ${GREEN}✅ Heartbeat config seeded (reactive — heartbeat disabled)${NC}"
   fi
@@ -2343,8 +2276,8 @@ fi
 
 # ── Seed scheduled_actions (Morning Briefing as default) ──────
 echo -e "${CYAN}Seeding scheduled actions...${NC}"
-PGPASSWORD=$POSTGRES_PASSWORD psql -h localhost -U postgres -d postgres -c "
-INSERT INTO public.scheduled_actions (user_id, chat_id, name, action_type, instruction, schedule, timezone, enabled)
+PGPASSWORD=$POSTGRES_PASSWORD psql -h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "
+INSERT INTO public.claw_scheduled_actions (user_id, chat_id, name, action_type, instruction, schedule, timezone, enabled)
 VALUES (
   'telegram:${TELEGRAM_CHAT_ID}',
   '${TELEGRAM_CHAT_ID}',
@@ -2367,7 +2300,7 @@ pw = os.environ.get('POSTGRES_PASSWORD', '')
 env = {**os.environ, 'PGPASSWORD': pw, 'LANG': 'C', 'LC_ALL': 'C'}
 
 sql = """
-INSERT INTO public.agents (key, content) VALUES
+INSERT INTO public.claw_agents (key, content) VALUES
   ('persona:research-expert', '# Research Expert
 
 ## Expertise

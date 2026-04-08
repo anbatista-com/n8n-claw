@@ -474,7 +474,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "{{SUPABASE_URL}}/rest/v1/mcp_registry?on_conflict=path",
+        "url": "{{SUPABASE_URL}}/rest/v1/claw_mcp_registry?on_conflict=path",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -526,7 +526,7 @@
     },
     {
       "parameters": {
-        "url": "{{SUPABASE_URL}}/rest/v1/mcp_registry?select=server_name,path,mcp_url,description,tools&active=eq.true&order=created_at.asc",
+        "url": "{{SUPABASE_URL}}/rest/v1/claw_mcp_registry?select=server_name,path,mcp_url,description,tools&active=eq.true&order=created_at.asc",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -554,7 +554,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst servers = $input.all().map(i => i.json);\nif (!servers || !servers.length) {\n  return [{ json: { instructions: null, serverCount: 0 } }];\n}\n\nconst lines = servers.map(s => {\n  const tools = Array.isArray(s.tools) ? s.tools.join(', ') : (s.tools || '?');\n  return `- ${s.server_name}: ${s.mcp_url} (Tool: ${tools}) — ${s.description || ''}`;\n});\n\nconst instructions = `Du hast MCP (Model Context Protocol) Fähigkeiten:\n\n## MCP Client (mcp_client tool)\nDamit rufst du Tools auf MCP Servern auf. Parameter:\n- mcp_url: URL des MCP Servers\n- tool_name: Name des Tools\n- arguments: JSON object mit Tool-Parametern\n\n## MCP Builder (mcp_builder tool)\nDamit baust du NEUE MCP Server Workflows. Parameter:\n- task: Was der Server können soll\n\n## Aktuell verfügbare MCP Server (${servers.length} total):\n${lines.join('\\n')}\n\n## Registry\nAlle aktiven Server: SELECT * FROM mcp_registry WHERE active = true;\nNeue Server werden automatisch eingetragen nach dem Build.`;\n\nreturn [{ json: { instructions, serverCount: servers.length } }];\n"
+        "jsCode": "\nconst servers = $input.all().map(i => i.json);\nif (!servers || !servers.length) {\n  return [{ json: { instructions: null, serverCount: 0 } }];\n}\n\nconst lines = servers.map(s => {\n  const tools = Array.isArray(s.tools) ? s.tools.join(', ') : (s.tools || '?');\n  return `- ${s.server_name}: ${s.mcp_url} (Tool: ${tools}) — ${s.description || ''}`;\n});\n\nconst instructions = `Du hast MCP (Model Context Protocol) Fähigkeiten:\n\n## MCP Client (mcp_client tool)\nDamit rufst du Tools auf MCP Servern auf. Parameter:\n- mcp_url: URL des MCP Servers\n- tool_name: Name des Tools\n- arguments: JSON object mit Tool-Parametern\n\n## MCP Builder (mcp_builder tool)\nDamit baust du NEUE MCP Server Workflows. Parameter:\n- task: Was der Server können soll\n\n## Aktuell verfügbare MCP Server (${servers.length} total):\n${lines.join('\\n')}\n\n## Registry\nAlle aktiven Server: SELECT * FROM claw_mcp_registry WHERE active = true;\nNeue Server werden automatisch eingetragen nach dem Build.`;\n\nreturn [{ json: { instructions, serverCount: servers.length } }];\n"
       },
       "id": "build-instructions",
       "name": "Build Instructions",
@@ -568,7 +568,7 @@
     {
       "parameters": {
         "method": "PATCH",
-        "url": "{{SUPABASE_URL}}/rest/v1/agents?key=eq.mcp_instructions",
+        "url": "{{SUPABASE_URL}}/rest/v1/claw_agents?key=eq.mcp_instructions",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

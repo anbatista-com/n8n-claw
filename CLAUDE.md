@@ -411,7 +411,7 @@ curl -s -X POST "http://localhost:5678/api/v1/workflows" \
 
 ```bash
 # Via psql
-PGPASSWORD=your_pw psql -h localhost -U postgres -d postgres -c "SELECT key, LEFT(content,80) FROM soul;"
+PGPASSWORD=your_pw psql -h localhost -U postgres -d postgres -c "SELECT key, LEFT(content,80) FROM claw_soul;"
 
 # Via Supabase Studio
 open http://YOUR-IP:3001

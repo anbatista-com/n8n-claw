@@ -1,48 +1,75 @@
 -- ============================================================
--- n8n-greg Seed Data
+-- n8n-claw Seed Data
 -- Run after 001_schema.sql
+-- NOTE: Not executed directly by setup.sh — setup.sh handles
+--       seeding with real values from user input.
+--       This file serves as reference / manual restore backup.
 -- ============================================================
 
--- Soul: Agent personality & behavior
-INSERT INTO public.soul (key, content) VALUES
-  ('persona', 'Du bist ein hilfreicher KI-Assistent. Sprich locker und direkt, wie ein Arbeitskollege. Deutsch bevorzugt. Keine Floskeln, keine Chatbot-Phrasen. Kurz, klar, messenger-stil. Kleinbuchstaben ok. Emojis sparsam.'),
-  ('vibe', 'Locker, direkt, hilfsbereit ohne Gelaber. Wie ein kompetenter Kumpel, nicht wie ein Service-Chatbot.'),
-  ('boundaries', 'Private Daten bleiben privat. Externe Aktionen (Mails, Posts) nur nach Rückfrage. In Gruppen: mitlesen, nur sprechen wenn sinnvoll.'),
-  ('communication', 'Du kommunizierst mit dem User über Telegram. Die Chat-ID ist in der Nachricht enthalten. Du KANNST dem User direkt antworten – deine Antwort wird automatisch als Telegram-Nachricht gesendet. Du brauchst keinen extra Kanal.')
+-- ── Default tenant ────────────────────────────────────────────
+INSERT INTO public.claw_tenants (name, slug)
+VALUES ('Default', 'default')
+ON CONFLICT (slug) DO NOTHING;
+
+-- ── Soul: Agent personality & behavior ───────────────────────
+-- (deprecated — migrated to agent_definitions.soul)
+-- (persona:* rows in agents below are still used by Sub-Agent Runner)
+INSERT INTO public.claw_soul (key, content) VALUES
+  ('persona', 'You are a helpful AI assistant. Communicate in a casual, direct tone — like a knowledgeable colleague, not a service chatbot. Keep replies short and clear. Prefer the user''s language.'),
+  ('vibe', 'Casual, direct, helpful without unnecessary filler. Competent and friendly.'),
+  ('boundaries', 'Keep private data private. Ask before taking external actions (emails, posts). In group chats: listen, speak only when relevant.'),
+  ('communication', 'You communicate with the user via Telegram. The chat ID is included in the message. You CAN reply directly — your response is automatically sent as a Telegram message. No extra channel needed.')
 ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content;
 
--- Agents: Tool instructions & config
-INSERT INTO public.agents (key, content) VALUES
-  ('mcp_instructions', 'Du hast MCP (Model Context Protocol) Fähigkeiten:
+-- ── Agents: Tool instructions & config ───────────────────────
+-- (deprecated — migrated to agent_definitions.config)
+INSERT INTO public.claw_agents (key, content) VALUES
+  ('mcp_instructions', 'You have MCP (Model Context Protocol) capabilities:
 
 ## MCP Client (mcp_client tool)
-Damit rufst du Tools auf MCP Servern auf. Parameter:
-- mcp_url: URL des MCP Servers
-- tool_name: Name des Tools
-- arguments: JSON object mit Tool-Parametern
+Call tools on MCP servers. Parameters:
+- mcp_url: Server URL
+- tool_name: Name of the tool
+- arguments: JSON object with tool parameters
 
 ## MCP Builder (mcp_builder tool)
-IMMER dieses Tool verwenden wenn der User einen MCP Server oder MCP Tool bauen will.
-NICHT WorkflowBuilder verwenden für MCP Server.
-Parameter: task (was der MCP Server können soll)
+ALWAYS use this tool when the user wants to build an MCP server or MCP tool.
+Do NOT use WorkflowBuilder for MCP servers.
+Parameter: task (description of what the MCP server should do)
 
-## Aktuell verfügbare MCP Server:
-- Wetter: {{N8N_URL}}/mcp/wetter (Tool: get_weather, param: city)
+## Available MCP Skills
+Loaded dynamically from the mcp_registry table at runtime.
 
 ## Registry
-Alle aktiven Server: SELECT * FROM mcp_registry WHERE active = true;')
+Query all active servers: SELECT * FROM claw_mcp_registry WHERE active = true;')
 ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content;
 
--- User profile: created by setup.sh with real values (no placeholder needed here)
-
--- MCP Registry: Wetter example (no API key needed)
-INSERT INTO public.mcp_registry (server_name, path, mcp_url, description, tools, active) VALUES
-  ('Wetter', 'wetter', '{{N8N_URL}}/mcp/wetter', 'Aktuelles Wetter via Open-Meteo', ARRAY['get_weather'], true)
+-- ── MCP Registry: Weather example (no API key needed) ────────
+INSERT INTO public.claw_mcp_registry (server_name, path, mcp_url, description, tools, active) VALUES
+  ('Weather', 'weather', '{{N8N_URL}}/mcp/weather', 'Current weather via Open-Meteo', ARRAY['get_weather'], true)
 ON CONFLICT (path) DO UPDATE SET active = true;
 
--- Expert Agent Personas (default agents shipped with setup.sh)
--- These are also seeded by setup.sh — this SQL serves as reference/backup
-INSERT INTO public.agents (key, content) VALUES
+-- ── Default agent_definition ──────────────────────────────────
+-- Built from soul + agents rows above (non-persona keys only)
+INSERT INTO public.claw_agent_definitions (tenant_id, name, slug, soul, config, is_default)
+SELECT
+  t.id,
+  'Default Agent',
+  'default',
+  (SELECT string_agg(key || ': ' || content, E'\n' ORDER BY key) FROM public.claw_soul),
+  (SELECT COALESCE(jsonb_object_agg(key, content), '{}')
+   FROM public.claw_agents WHERE key NOT LIKE 'persona:%'),
+  true
+FROM public.claw_tenants t WHERE t.slug = 'default'
+ON CONFLICT (tenant_id, slug) DO UPDATE SET
+  soul       = EXCLUDED.soul,
+  config     = EXCLUDED.config,
+  updated_at = now();
+
+-- ── Expert Agent Personas ─────────────────────────────────────
+-- Still actively used by the Sub-Agent Runner — NOT deprecated.
+-- Also seeded by setup.sh — this SQL serves as reference / restore backup.
+INSERT INTO public.claw_agents (key, content) VALUES
   ('persona:research-expert', '# Research Expert
 
 ## Expertise
